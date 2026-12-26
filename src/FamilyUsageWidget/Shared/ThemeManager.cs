@@ -60,13 +60,13 @@ public static class ThemeManager
 
     private static void ApplyLiquidGlassTheme(ResourceDictionary r)
     {
-        // 主卡片：冷调高透冰晶渐变，兼顾通透感与深浅壁纸下的文字辨识度。
+        // 主卡片：苹果液态玻璃质感，兼顾通透光影与扎实高可读性（60%–71% 不透明度）。
         r["CardSurfaceBrush"] = CreateLinear(
             new Point(0, 0),
             new Point(1, 1),
-            (0.0, "#4A182236"),
-            (0.5, "#30101828"),
-            (1.0, "#44162034"));
+            (0.0, "#B4151E30"),
+            (0.5, "#980F1726"),
+            (1.0, "#AE141D2E"));
 
         // 苹果液态玻璃标志性的对角镜面高光折射边框。
         r["CardBorderBrush"] = CreateLinear(
