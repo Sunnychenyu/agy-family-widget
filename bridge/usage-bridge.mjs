@@ -74,6 +74,12 @@ function round1(val) {
   return Math.round((Number(val) || 0) * 10) / 10;
 }
 
+function toFiniteNumber(val) {
+  if (val === null || val === undefined || val === '') return null;
+  const num = Number(val);
+  return Number.isFinite(num) ? num : null;
+}
+
 function formatRelativeSeen(ms) {
   if (!ms) return '';
   const diffMin = Math.max(0, Math.floor((Date.now() - Number(ms)) / 60000));
@@ -140,9 +146,35 @@ function buildQuotaSlot(slot, formatResetCountdown) {
   };
 }
 
-function buildPoolUsage(pool, fallbackQuotaPct, isGroup = false) {
-  const defaultQuota = Number(fallbackQuotaPct ?? 25);
-  if (!pool || typeof pool !== 'object') {
+function buildPoolUsage(pool, fallbackQuotaPct, isGroup = false, rawChildPools = []) {
+  const defaultQuota = toFiniteNumber(fallbackQuotaPct) ?? 25;
+  const hasPoolObj = Boolean(pool && typeof pool === 'object');
+  const quotaPct = (hasPoolObj ? toFiniteNumber(pool.quotaPct) : null) ?? defaultQuota;
+  const directUsed = hasPoolObj
+    ? (isGroup
+      ? (toFiniteNumber(pool.groupPoolPct) ?? toFiniteNumber(pool.memberPoolPct))
+      : (toFiniteNumber(pool.memberPoolPct) ?? toFiniteNumber(pool.groupPoolPct)))
+    : null;
+
+  const validChildPools = isGroup && Array.isArray(rawChildPools)
+    ? rawChildPools.filter((cp) => cp && typeof cp === 'object')
+    : [];
+  const childValues = validChildPools
+    .map((cp) => toFiniteNumber(cp.memberPoolPct))
+    .filter((v) => v !== null);
+  const childSum = childValues.length > 0
+    ? round1(childValues.reduce((sum, v) => sum + Math.max(0, v), 0))
+    : null;
+  const anyChildAvailable = validChildPools.some((cp) => Boolean(cp.available));
+
+  let usedPct = directUsed ?? 0;
+  let usedChildFallback = false;
+  if (isGroup && childSum !== null && (directUsed === null || (directUsed <= 0 && childSum > 0))) {
+    usedPct = childSum;
+    usedChildFallback = true;
+  }
+
+  if (!hasPoolObj && !usedChildFallback) {
     return {
       available: false,
       usedPct: 0,
@@ -152,26 +184,27 @@ function buildPoolUsage(pool, fallbackQuotaPct, isGroup = false) {
       unlimited: false,
     };
   }
-  const quotaPct = pool.quotaPct !== null && pool.quotaPct !== undefined
-    ? Number(pool.quotaPct)
-    : defaultQuota;
-  const usedPct = isGroup
-    ? Number(pool.groupPoolPct ?? pool.memberPoolPct ?? 0)
-    : Number(pool.memberPoolPct ?? pool.groupPoolPct ?? 0);
-  const unlimited = Boolean(pool.unlimited);
-  const rawRatio = pool.quotaUsedPct !== null && pool.quotaUsedPct !== undefined
-    ? Number(pool.quotaUsedPct)
-    : (quotaPct > 0 ? (usedPct / quotaPct) * 100 : 0);
+
+  const finalUsedPct = Math.max(0, usedPct);
+  const unlimited = hasPoolObj ? Boolean(pool.unlimited) : false;
+  const serverRatio = hasPoolObj && !usedChildFallback ? toFiniteNumber(pool.quotaUsedPct) : null;
+  const rawRatio = serverRatio !== null
+    ? serverRatio
+    : (quotaPct > 0 ? (finalUsedPct / quotaPct) * 100 : 0);
   const quotaUsedPct = unlimited ? 0 : round1(Math.max(0, rawRatio));
-  let status = String(pool.status || 'ok');
+  let status = hasPoolObj ? String(pool.status || 'ok') : 'ok';
   if (!unlimited) {
     if (quotaUsedPct > 100 + 1e-6) status = 'over';
     else if (quotaUsedPct >= 80) status = 'warn';
     else status = 'ok';
   }
+  const available = hasPoolObj
+    ? (Boolean(pool.available) || (usedChildFallback && anyChildAvailable))
+    : anyChildAvailable;
+
   return {
-    available: Boolean(pool.available),
-    usedPct: round1(Math.max(0, usedPct)),
+    available,
+    usedPct: round1(finalUsedPct),
     quotaPct: round1(quotaPct),
     quotaUsedPct,
     status,
@@ -331,6 +364,7 @@ async function doFetch(period, groupSelector) {
   });
 
   const memberById = new Map(normalizedMembers.map((m) => [m.id, m]));
+  const rawMemberById = new Map(rawMembers.map((m) => [String(m.id || ''), m]));
   const rawGroups = resolveEffectiveQuotaGroups(board, rawMembers);
   const groupedMemberIds = new Set();
   const units = [];
@@ -338,12 +372,23 @@ async function doFetch(period, groupSelector) {
   for (const g of rawGroups) {
     const memberIds = Array.isArray(g.memberIds) ? g.memberIds.map(String) : [];
     const children = memberIds.map((id) => memberById.get(id)).filter(Boolean);
+    const rawChildren = memberIds.map((id) => rawMemberById.get(id)).filter(Boolean);
     if (!children.length) continue;
 
     memberIds.forEach((id) => groupedMemberIds.add(id));
     const quotaPct = round1(g.quotaPct ?? children[0].quotaPct ?? 25);
-    const gemini = buildPoolUsage(g.subscriptionUsage?.gemini, quotaPct, true);
-    const claude = buildPoolUsage(g.subscriptionUsage?.thirdParty, quotaPct, true);
+    const gemini = buildPoolUsage(
+      g.subscriptionUsage?.gemini,
+      quotaPct,
+      true,
+      rawChildren.map((c) => c.subscriptionUsage?.gemini),
+    );
+    const claude = buildPoolUsage(
+      g.subscriptionUsage?.thirdParty,
+      quotaPct,
+      true,
+      rawChildren.map((c) => c.subscriptionUsage?.thirdParty),
+    );
     const lim = pickLimitingPool(gemini, claude, g.limitingQuotaPool);
 
     const devices = [];
