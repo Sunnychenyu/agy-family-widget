@@ -1,0 +1,20 @@
+# .NET build outputs
+bin/
+obj/
+publish/
+*.user
+*.suo
+*.pdb
+
+# Local credentials & settings
+settings.json
+credentials.dat
+*.dat
+*.env
+
+# OS / IDE / temp
+.vs/
+.vscode/
+Thumbs.db
+desktop.ini
+*.zip
