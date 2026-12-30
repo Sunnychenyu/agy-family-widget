@@ -351,6 +351,9 @@ async function doFetch(period, groupSelector) {
       cacheHitPct: round1(m.cacheHitPct || 0),
       desktopPct: round1(m.sources?.desktopPct || 0),
       cliPct: round1(m.sources?.cliPct || 0),
+      orcaPct: round1(m.sources?.orcaPct || 0),
+      t3codePct: round1(m.sources?.t3codePct || 0),
+      acpPct: round1(m.sources?.acpPct || 0),
       topModels: (Array.isArray(m.topModels) ? m.topModels : []).slice(0, 3).map((tm) => ({
         model: String(tm.model || ''),
         sharePct: round1(tm.sharePct || 0),
@@ -432,6 +435,9 @@ async function doFetch(period, groupSelector) {
       cacheHitPct: round1(g.cacheHitPct || 0),
       desktopPct: round1(g.sources?.desktopPct || 0),
       cliPct: round1(g.sources?.cliPct || 0),
+      orcaPct: round1(g.sources?.orcaPct || 0),
+      t3codePct: round1(g.sources?.t3codePct || 0),
+      acpPct: round1(g.sources?.acpPct || 0),
       topModels: (Array.isArray(g.topModels) ? g.topModels : []).slice(0, 3).map((tm) => ({
         model: String(tm.model || ''),
         sharePct: round1(tm.sharePct || 0),

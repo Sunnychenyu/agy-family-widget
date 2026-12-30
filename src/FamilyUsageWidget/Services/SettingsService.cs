@@ -14,7 +14,7 @@ public sealed class WidgetSettings
     public bool IsPinnedTop { get; set; } = false;
     public string Period { get; set; } = "today";
     public string Theme { get; set; } = "dark";
-    public int RefreshIntervalMinutes { get; set; } = 3;
+    public int RefreshIntervalMinutes { get; set; } = 1;
 }
 
 public sealed class SettingsService

@@ -163,6 +163,15 @@ public sealed class QuotaUnitInfo
     [JsonPropertyName("cliPct")]
     public double CliPct { get; set; }
 
+    [JsonPropertyName("orcaPct")]
+    public double OrcaPct { get; set; }
+
+    [JsonPropertyName("t3codePct")]
+    public double T3CodePct { get; set; }
+
+    [JsonPropertyName("acpPct")]
+    public double AcpPct { get; set; }
+
     [JsonPropertyName("topModels")]
     public List<TopModelInfo> TopModels { get; set; } = [];
 
@@ -180,6 +189,12 @@ public sealed class QuotaUnitInfo
 
     [JsonIgnore]
     public bool IsGroup => string.Equals(Kind, "group", StringComparison.OrdinalIgnoreCase);
+
+    [JsonIgnore]
+    public string QuotaCapText => IsGroup ? $"共用 {QuotaPct:0}%" : $"限额 {QuotaPct:0}%";
+
+    [JsonIgnore]
+    public string OverSummaryText => OverPct > 0 ? $"超 +{OverPct:0.0}%" : QuotaCapText;
 
     [JsonIgnore]
     public string QuotaText =>

@@ -41,6 +41,7 @@ public partial class MainWindow : Window
     private string? _selectedUnitId;
     private double _preDetailTop;
     private int _transitionSeq;
+    private DateTime _lastFetchUtc = DateTime.MinValue;
 
     public event Action<bool>? PinStateChanged;
     public event Action<WidgetTheme>? ThemeChanged;
@@ -265,6 +266,14 @@ public partial class MainWindow : Window
             periodMenu.Items.Add(pItem);
         }
 
+        var refreshMenu = new MenuItem { Header = "刷新频率" };
+        foreach (var mins in new[] { 1, 3, 5 })
+        {
+            var rItem = new MenuItem { Header = $"{mins} 分钟", IsChecked = _settings.RefreshIntervalMinutes == mins };
+            rItem.Click += (_, _) => ChangeRefreshInterval(mins);
+            refreshMenu.Items.Add(rItem);
+        }
+
         var pinItem = new MenuItem { Header = "置顶悬浮", IsChecked = _settings.IsPinnedTop };
         pinItem.Click += (_, _) => SetPinTop(!_settings.IsPinnedTop);
 
@@ -295,6 +304,7 @@ public partial class MainWindow : Window
         menu.Items.Add(syncItem);
         menu.Items.Add(openWebItem);
         menu.Items.Add(periodMenu);
+        menu.Items.Add(refreshMenu);
         menu.Items.Add(new Separator());
         menu.Items.Add(pinItem);
         menu.Items.Add(autoStartItem);
@@ -314,6 +324,15 @@ public partial class MainWindow : Window
         _settingsService.Save(_settings);
         UpdatePeriodTabStyles();
         await RefreshDataAsync(silent: false);
+    }
+
+    private void ChangeRefreshInterval(int minutes)
+    {
+        minutes = Math.Clamp(minutes, 1, 60);
+        if (_settings.RefreshIntervalMinutes == minutes) return;
+        _settings.RefreshIntervalMinutes = minutes;
+        _settingsService.Save(_settings);
+        _refreshTimer.Interval = TimeSpan.FromMinutes(minutes);
     }
 
     public async Task RefreshDataAsync(bool silent = false)
@@ -422,6 +441,7 @@ public partial class MainWindow : Window
         }
 
         _currentPayload = payload;
+        _lastFetchUtc = DateTime.UtcNow;
         RenderMasterQuota(payload.MasterQuota);
         RenderUnits(payload.Units);
 
@@ -547,6 +567,11 @@ public partial class MainWindow : Window
 
         Activate();
         DesktopWindowHelper.StartOutsideClickWatch(this, OnOutsideClickDetected);
+
+        if ((DateTime.UtcNow - _lastFetchUtc).TotalSeconds >= 15 && !_isLoading && !_isSyncing)
+        {
+            _ = RefreshDataAsync(silent: true);
+        }
     }
 
     private void ExitDetailMode(bool instant = false)
@@ -732,6 +757,9 @@ public partial class MainWindow : Window
         var srcParts = new List<string>();
         if (unit.DesktopPct > 0) srcParts.Add($"IDE {unit.DesktopPct:0.#}%");
         if (unit.CliPct > 0) srcParts.Add($"CLI {unit.CliPct:0.#}%");
+        if (unit.OrcaPct > 0) srcParts.Add($"Orca {unit.OrcaPct:0.#}%");
+        if (unit.T3CodePct > 0) srcParts.Add($"T3 Code {unit.T3CodePct:0.#}%");
+        if (unit.AcpPct > 0) srcParts.Add($"ACP {unit.AcpPct:0.#}%");
         DetailSourceLineText.Text = srcParts.Count > 0
             ? $"端侧分布：{string.Join(" / ", srcParts)}"
             : "端侧分布：暂无端侧明细";
@@ -944,7 +972,7 @@ public partial class MainWindow : Window
         {
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(8),
-            Padding = new Thickness(8, 7, 8, 7),
+            Padding = new Thickness(8, 6.5, 8, 6.5),
             Margin = new Thickness(0, 0, 0, 5),
             Cursor = Cursors.Hand,
             Tag = unit,
@@ -973,7 +1001,7 @@ public partial class MainWindow : Window
             Text = unit.Name,
             FontSize = 11.2,
             FontWeight = unit.IsSelf ? FontWeights.SemiBold : FontWeights.Normal,
-            MaxWidth = unit.IsGroup ? 112 : 128,
+            MaxWidth = unit.IsGroup ? 116 : 144,
             TextTrimming = TextTrimming.CharacterEllipsis,
             VerticalAlignment = VerticalAlignment.Center,
         };
@@ -985,23 +1013,34 @@ public partial class MainWindow : Window
         if (isOver) leftPanel.Children.Add(BuildMiniBadge("超额", "DangerBadgeBgBrush", "DangerBrush"));
         Grid.SetColumn(leftPanel, 0);
 
-        string quotaColorKey = ResolveConsumedBrushKey(unit.QuotaStatus);
-        var valText = new TextBlock
+        var rightText = new TextBlock
         {
-            Text = unit.QuotaText,
-            FontSize = 10.3,
-            FontWeight = FontWeights.SemiBold,
+            Text = unit.OverSummaryText,
+            FontSize = 9.5,
+            FontWeight = unit.OverPct > 0 ? FontWeights.SemiBold : FontWeights.Normal,
             Margin = new Thickness(6, 0, 0, 0),
             VerticalAlignment = VerticalAlignment.Center,
         };
-        valText.SetResourceReference(TextBlock.ForegroundProperty, isOver ? quotaColorKey : "TextSecondaryBrush");
-        Grid.SetColumn(valText, 1);
+        rightText.SetResourceReference(TextBlock.ForegroundProperty, unit.OverPct > 0 ? "DangerBrush" : "TextMutedBrush");
+        Grid.SetColumn(rightText, 1);
 
         topRow.Children.Add(leftPanel);
-        topRow.Children.Add(valText);
+        topRow.Children.Add(rightText);
         stack.Children.Add(topRow);
 
-        stack.Children.Add(BuildProgressBar(unit.ProgressPct, 6, quotaColorKey));
+        var bars = new Grid();
+        bars.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        bars.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
+        bars.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        var gBar = BuildCompactPoolBar("Gemini", unit.Gemini);
+        Grid.SetColumn(gBar, 0);
+        var cBar = BuildCompactPoolBar("Claude", unit.Claude);
+        Grid.SetColumn(cBar, 2);
+
+        bars.Children.Add(gBar);
+        bars.Children.Add(cBar);
+        stack.Children.Add(bars);
         card.Child = stack;
 
         card.MouseEnter += (_, _) => card.SetResourceReference(Border.BackgroundProperty, "SubtleHoverBrush");
@@ -1013,6 +1052,39 @@ public partial class MainWindow : Window
         };
 
         return card;
+    }
+
+    private static StackPanel BuildCompactPoolBar(string label, PoolUsageInfo pool)
+    {
+        var panel = new StackPanel
+        {
+            ToolTip = $"{label} 周池：{(pool.Available ? pool.Text : "暂无观测")}",
+        };
+        var meta = new Grid { Margin = new Thickness(0, 0, 0, 2) };
+        meta.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        meta.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var lTb = new TextBlock { Text = label, FontSize = 9.2 };
+        lTb.SetResourceReference(TextBlock.ForegroundProperty, "TextMutedBrush");
+        Grid.SetColumn(lTb, 0);
+
+        string colorKey = ResolveConsumedBrushKey(pool.Status);
+        var rTb = new TextBlock
+        {
+            Text = pool.Available ? $"{pool.UsedPct:0.0}%" : "—",
+            FontSize = 9.2,
+            FontWeight = FontWeights.SemiBold,
+        };
+        rTb.SetResourceReference(
+            TextBlock.ForegroundProperty,
+            pool.Available ? (pool.Status == "ok" ? "TextSecondaryBrush" : colorKey) : "TextMutedBrush");
+        Grid.SetColumn(rTb, 1);
+
+        meta.Children.Add(lTb);
+        meta.Children.Add(rTb);
+        panel.Children.Add(meta);
+        panel.Children.Add(BuildProgressBar(pool.Available ? pool.ProgressPct : 0, 4.5, colorKey));
+        return panel;
     }
 
     private static Border BuildMiniBadge(string text, string bgKey, string fgKey)
